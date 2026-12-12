@@ -22,3 +22,42 @@ database, port, executable, or certificate location changes.
 Before querying, the script obtains the current public IPv4 address from
 `https://api.ipify.org` and creates or updates the dedicated
 `LocalAnalyticsQuery` Azure PostgreSQL firewall rule. Azure CLI must be signed in.
+
+## Production analytics maintenance
+
+`manage-analytics.ps1` uses the same config, firewall synchronization, verified
+TLS, and secure password prompt. Its default action is the read-only status
+report:
+
+```powershell
+# PostgreSQL logical sizes plus provisioned, used, and free Azure storage
+.\scripts\manage-analytics.ps1
+```
+
+Deletion uses `analytics_events.occurred_at` and accepts date-only bounds. Each
+date means midnight in the PostgreSQL server timezone; the preview prints the
+resolved UTC instants. `From` is inclusive and `To` is exclusive.
+
+```powershell
+# Delete events on or after August 23
+.\scripts\manage-analytics.ps1 -Action Delete -From 2026-08-23
+
+# Delete events before August 23
+.\scripts\manage-analytics.ps1 -Action Delete -To 2026-08-23
+
+# Delete the [August 1, August 23) period
+.\scripts\manage-analytics.ps1 -Action Delete -From 2026-08-01 -To 2026-08-23
+
+# Delete every analytics event that exists when the preview runs
+.\scripts\manage-analytics.ps1 -Action Delete
+```
+
+The script previews the target and requires an exact typed confirmation. It
+freezes the target at the highest matching event ID, then commits 10,000-row
+batches so events arriving afterward are not deleted. A failed run prints a
+resume command containing `-ThroughId` for the original frozen target.
+
+Deletion preserves the table, indexes, other database tables, and event ID
+sequence. It does not run `TRUNCATE` or `VACUUM FULL`. PostgreSQL autovacuum can
+reuse the dead-row space, but Azure's physical storage-used metric might not
+decrease after deletion.
