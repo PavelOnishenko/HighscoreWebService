@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS analytics_events (
     game_version varchar(32) NOT NULL,
     platform varchar(16) NOT NULL,
     device_class varchar(16) NOT NULL,
-    language varchar(16) NOT NULL,
+    language varchar(16),
     properties jsonb NOT NULL DEFAULT '{}'::jsonb
 );
 
