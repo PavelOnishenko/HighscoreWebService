@@ -43,6 +43,18 @@ test('accepts and inserts arbitrary event names and JSON properties', async () =
   assert.deepEqual(inserted.properties, validEvent().properties);
 });
 
+test('accepts events with or without language and stores the corresponding SQL value', async t => {
+  for (const [name, language, expected] of [['present', 'en-US', 'en-US'], ['omitted', undefined, null]]) {
+    await t.test(name, async () => {
+      let values;
+      const insertEvent = event => insertAnalyticsEvent(event, { query: async (_sql, params) => { values = params; } });
+      const response = await handler(insertEvent)(request(validEvent({ language })), context());
+      assert.equal(response.status, 204);
+      assert.equal(values[7], expected);
+    });
+  }
+});
+
 test('rejects malformed JSON and oversized input', async t => {
   await t.test('malformed JSON is 400', async () => {
     const response = await handler()(request(null, { rawBody: '{broken' }), context());
@@ -81,7 +93,10 @@ test('rejects invalid envelope values and non-object properties', async t => {
     ['future timestamp', { occurredAt: '2026-08-04T12:05:00.001Z' }, 400],
     ['missing device class', { deviceClass: undefined }, 400],
     ['invalid device class', { deviceClass: 'console' }, 400],
-    ['missing language', { language: undefined }, 400],
+    ['null language', { language: null }, 400],
+    ['invalid language', { language: 'not a locale' }, 400],
+    ['empty language', { language: '' }, 400],
+    ['non-string language', { language: 123 }, 400],
     ['language longer than database column', { language: 'abc-12345678-12345678' }, 400],
     ['array properties', { properties: [] }, 400],
     ['null properties', { properties: null }, 400]

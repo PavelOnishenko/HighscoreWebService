@@ -233,7 +233,7 @@ If `analytics_events` already exists from the earlier schema, first inspect it:
 ```sql
 SELECT count(*) AS rows_missing_required_values
 FROM analytics_events
-WHERE run_id IS NULL OR device_class IS NULL OR language IS NULL;
+WHERE run_id IS NULL OR device_class IS NULL;
 ```
 
 Resolve or delete any returned legacy rows intentionally. Then run:
@@ -242,10 +242,12 @@ Resolve or delete any returned legacy rows intentionally. Then run:
 ALTER TABLE analytics_events DROP COLUMN IF EXISTS is_muted;
 ALTER TABLE analytics_events ALTER COLUMN run_id SET NOT NULL;
 ALTER TABLE analytics_events ALTER COLUMN device_class SET NOT NULL;
-ALTER TABLE analytics_events ALTER COLUMN language SET NOT NULL;
 DROP INDEX IF EXISTS analytics_events_run_time_idx;
 CREATE INDEX analytics_events_run_time_idx ON analytics_events (run_id, occurred_at);
 ```
+
+For an existing table where `language` is still `NOT NULL`, apply
+`database/migrate_optional_language.sql` before accepting events without a language.
 
 Do not claim the schema upgrade succeeded until all statements complete without
 errors.
