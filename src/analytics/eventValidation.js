@@ -43,7 +43,7 @@ function parseUtcTimestamp(value, now, eventName) {
 function validateDimensions(event, eventName) {
   if (!['desktop', 'mobile', 'tablet'].includes(event.deviceClass))
     fail(400, 'INVALID_REQUEST', 'Request fields are invalid.', 'invalid_device_class', eventName);
-  if (typeof event.language !== 'string' || event.language.length > 16 || !languagePattern.test(event.language))
+  if (event.language !== undefined && (typeof event.language !== 'string' || event.language.length > 16 || !languagePattern.test(event.language)))
     fail(400, 'INVALID_REQUEST', 'Request fields are invalid.', 'invalid_language', eventName);
 }
 

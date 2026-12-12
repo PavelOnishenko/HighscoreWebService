@@ -13,7 +13,7 @@ The maximum request is 8 KiB and `properties` is limited to 4 KiB.
 - `gameVersion`: 1-32 characters matching letters, numbers, `.`, `_`, `+`, or `-`.
 - `platform`: `crazygames` or `local`.
 - `deviceClass`: required `desktop`, `mobile`, or `tablet`.
-- `language`: required short locale, at most 16 characters.
+- `language`: optional short locale, at most 16 characters. When omitted, it is stored as SQL NULL.
 - `properties`: any JSON object, stored unchanged as JSONB.
 
 Unknown top-level fields are rejected. Property names, types, and
