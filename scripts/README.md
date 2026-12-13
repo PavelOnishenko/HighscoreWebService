@@ -23,6 +23,21 @@ Before querying, the script obtains the current public IPv4 address from
 `https://api.ipify.org` and creates or updates the dedicated
 `LocalAnalyticsQuery` Azure PostgreSQL firewall rule. Azure CLI must be signed in.
 
+## Export analytics to CSV
+
+`query-analytics-csv.ps1` accepts the same filters and connection settings as
+`query-analytics.ps1`, and writes the results with column headers as CSV. The
+default output is `analytics-events.csv` in the current directory; an existing
+file at that path is overwritten. Use `-OutputPath` to choose another file.
+
+```powershell
+.\scripts\query-analytics-csv.ps1
+.\scripts\query-analytics-csv.ps1 -EventName "tower_upgrade" -Limit 50 -OutputPath "tower-upgrades.csv"
+```
+
+The export has the same default limit of 20 rows and maximum limit of 1,000.
+It requires a version of `psql` that supports `--csv`.
+
 ## Production analytics maintenance
 
 `manage-analytics.ps1` uses the same config, firewall synchronization, verified
