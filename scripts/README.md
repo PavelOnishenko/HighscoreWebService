@@ -61,3 +61,22 @@ Deletion preserves the table, indexes, other database tables, and event ID
 sequence. It does not run `TRUNCATE` or `VACUUM FULL`. PostgreSQL autovacuum can
 reuse the dead-row space, but Azure's physical storage-used metric might not
 decrease after deletion.
+
+## Clear analytics events
+
+To permanently delete every row in `public.analytics_events`, run:
+
+```powershell
+.\scripts\clear-analytics.ps1
+```
+
+The script uses the same config, verified TLS certificate, Azure CLI firewall
+setup, and password prompt as the query helper. It displays the target server
+and database and requires you to type the database name before continuing.
+The configured PostgreSQL user needs `DELETE` permission on the table; the
+restricted application writer role does not have it. The script reports the
+number of deleted events. It keeps the table, schema, and ID sequence, and
+does not touch leaderboard scores in Azure Table Storage. Events received after
+the deletion can appear in the table, so pause ingestion first if a completely
+empty starting point is required. This removes all analytics events, including
+any real-user events already collected.
