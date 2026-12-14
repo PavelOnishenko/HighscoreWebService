@@ -5,10 +5,27 @@ param(
   [guid]$SessionId,
   [guid]$RunId,
   [datetime]$Since,
+  [datetime]$Until,
+  [string]$Day,
   [ValidateRange(1, 1000)][int]$Limit = 20
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($PSBoundParameters.ContainsKey('Day')) {
+  if ($PSBoundParameters.ContainsKey('Since') -or $PSBoundParameters.ContainsKey('Until')) {
+    throw '-Day cannot be combined with -Since or -Until.'
+  }
+  $parsedDay = [datetime]::MinValue
+  if (![datetime]::TryParseExact($Day, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsedDay) -or $parsedDay.Date -eq [datetime]::MaxValue.Date) {
+    throw '-Day must be a valid date in yyyy-MM-dd format with a representable next day.'
+  }
+  $Since = [datetime]::SpecifyKind($parsedDay.Date, [DateTimeKind]::Utc)
+  $Until = $Since.AddDays(1)
+}
+if (($PSBoundParameters.ContainsKey('Since') -and $PSBoundParameters.ContainsKey('Until')) -and $Since.ToUniversalTime() -ge $Until.ToUniversalTime()) {
+  throw '-Until must be later than -Since.'
+}
 
 if (!(Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
   throw "Analytics query config was not found: $ConfigPath"
@@ -65,7 +82,9 @@ $previousRootCertificate = $env:PGSSLROOTCERT
 $eventNameValue = if ($EventName) { $EventName } else { '' }
 $sessionIdValue = if ($PSBoundParameters.ContainsKey('SessionId')) { $SessionId.ToString() } else { '' }
 $runIdValue = if ($PSBoundParameters.ContainsKey('RunId')) { $RunId.ToString() } else { '' }
-$sinceValue = if ($PSBoundParameters.ContainsKey('Since')) { $Since.ToUniversalTime().ToString('o') } else { '' }
+$sinceValue = if ($PSBoundParameters.ContainsKey('Since') -or $PSBoundParameters.ContainsKey('Day')) { $Since.ToUniversalTime().ToString('o') } else { '' }
+$untilValue = if ($PSBoundParameters.ContainsKey('Until') -or $PSBoundParameters.ContainsKey('Day')) { $Until.ToUniversalTime().ToString('o') } else { '' }
+$limitValue = if ($PSBoundParameters.ContainsKey('Day') -and !$PSBoundParameters.ContainsKey('Limit')) { '' } else { $Limit }
 
 $query = @'
 SELECT id, event_name, occurred_at, received_at, session_id, run_id,
@@ -75,14 +94,15 @@ WHERE (NULLIF(:'event_name', '') IS NULL OR event_name = :'event_name')
   AND (NULLIF(:'session_id', '') IS NULL OR session_id = NULLIF(:'session_id', '')::uuid)
   AND (NULLIF(:'run_id', '') IS NULL OR run_id = NULLIF(:'run_id', '')::uuid)
   AND (NULLIF(:'since', '') IS NULL OR occurred_at >= NULLIF(:'since', '')::timestamptz)
+  AND (NULLIF(:'until', '') IS NULL OR occurred_at < NULLIF(:'until', '')::timestamptz)
 ORDER BY occurred_at DESC
-LIMIT :limit;
+LIMIT NULLIF(:'limit', '')::integer;
 '@
 
 $psqlArguments = @(
   "--host=$($config.server)", "--port=$($config.port)", "--dbname=$($config.database)", "--username=$($config.user)",
   '--no-psqlrc', '--set=ON_ERROR_STOP=1', "--set=event_name=$eventNameValue", "--set=session_id=$sessionIdValue",
-  "--set=run_id=$runIdValue", "--set=since=$sinceValue", "--set=limit=$Limit"
+  "--set=run_id=$runIdValue", "--set=since=$sinceValue", "--set=until=$untilValue", "--set=limit=$limitValue"
 )
 
 try {

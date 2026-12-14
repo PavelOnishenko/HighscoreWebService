@@ -10,10 +10,23 @@ from `analytics-query.config.json` and prompts securely for only the password.
 # Filter by event and UTC date/time
 .\scripts\query-analytics.ps1 -EventName "tower_upgrade" -Since "2026-08-18" -Limit 50
 
+# A half-open time range (the end is excluded)
+.\scripts\query-analytics.ps1 -Since "2026-12-13T00:00:00Z" -Until "2026-12-14T00:00:00Z" -Limit 1000
+
+# All events on December 13, from midnight UTC to the next midnight UTC
+.\scripts\query-analytics.ps1 -Day "2026-12-13"
+
 # Follow one session or run
 .\scripts\query-analytics.ps1 -SessionId "<UUID>"
 .\scripts\query-analytics.ps1 -RunId "<UUID>"
 ```
+
+`-Since` is inclusive and `-Until` is exclusive. Specify `Z` or an explicit
+UTC offset for unambiguous timestamps; values without an offset use the local
+machine's timezone. `-Day` accepts `yyyy-MM-dd`, uses UTC, and cannot be
+combined with `-Since` or `-Until`. With `-Day`, all matching rows are returned
+unless `-Limit` is explicitly supplied. Other queries default to 20 rows and
+accept a maximum explicit limit of 1,000.
 
 The script uses the `psql.exe` path and verified Azure PostgreSQL CA bundle
 from the config file. Update that file if the server, operational user,
@@ -33,9 +46,10 @@ file at that path is overwritten. Use `-OutputPath` to choose another file.
 ```powershell
 .\scripts\query-analytics-csv.ps1
 .\scripts\query-analytics-csv.ps1 -EventName "tower_upgrade" -Limit 50 -OutputPath "tower-upgrades.csv"
+.\scripts\query-analytics-csv.ps1 -Day "2026-12-13" -OutputPath "2026-12-13.csv"
 ```
 
-The export has the same default limit of 20 rows and maximum limit of 1,000.
+The export follows the same limit rules as the query helper.
 It requires a version of `psql` that supports `--csv`.
 
 ## Production analytics maintenance
