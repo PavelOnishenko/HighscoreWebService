@@ -1,0 +1,75 @@
+import { app } from '@azure/functions';
+import pg from 'pg';
+
+const { Pool } = pg;
+const limit = 5000;
+let readPool;
+
+function getReadPool() {
+  if (!readPool) {
+    if (!process.env.ANALYTICS_READ_DATABASE_URL)
+      throw new Error('Read database is not configured');
+    readPool = new Pool({ connectionString: process.env.ANALYTICS_READ_DATABASE_URL, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 });
+  }
+  return readPool;
+}
+
+export const dashboardQuery = `
+  SELECT * FROM analytics_events
+  WHERE occurred_at >= $1::timestamptz AND occurred_at < $2::timestamptz
+  ORDER BY occurred_at DESC, id DESC
+  LIMIT 5001
+`;
+
+export async function readEvents(start, end, database = getReadPool()) {
+  return (await database.query(dashboardQuery, [start, end])).rows;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+const headers = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Cache-Control': 'no-store, max-age=0',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+};
+
+function page(date, code, rows) {
+  const columns = ['id', 'event_name', 'occurred_at', 'received_at', 'session_id', 'run_id', 'game_version', 'platform', 'device_class', 'language', 'properties'];
+  const truncated = rows.length > limit;
+  const cells = rows.slice(0, limit).map(row => `<tr>${columns.map(column => {
+    const value = row[column];
+    const text = value == null ? '' : column === 'properties' ? JSON.stringify(value, null, 2) : value instanceof Date ? value.toISOString() : String(value);
+    return `<td>${column === 'properties' ? `<pre>${escapeHtml(text)}</pre>` : escapeHtml(text)}</td>`;
+  }).join('')}</tr>`).join('\n');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Neon Void Analytics</title>
+<style>body{font-family:sans-serif;margin:1.5rem} .table{overflow-x:auto} table{border-collapse:collapse} th,td{border:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:top} pre{margin:0;white-space:pre-wrap;min-width:12rem}</style></head>
+<body><h1>Neon Void Analytics</h1><form method="get"><label>Date (UTC) <input type="date" name="date" value="${escapeHtml(date)}" required></label>${code === null ? '' : `<input type="hidden" name="code" value="${escapeHtml(code)}">`} <button type="submit">Load / Refresh</button></form>
+<p>Events found: ${truncated ? 'more than 5000' : rows.length}</p>${truncated ? '<p>Limit exceeded: showing the newest 5000 events.</p>' : ''}
+<div class="table"><table><thead><tr>${columns.map(column => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table></div></body></html>`;
+}
+
+export function createDashboardHandler({ queryEvents = readEvents, getCurrentDate = () => new Date() } = {}) {
+  return async function dashboard(request) {
+    const url = new URL(request.url);
+    const dates = url.searchParams.getAll('date');
+    const codes = url.searchParams.getAll('code');
+    const date = dates.length ? dates[0] : getCurrentDate().toISOString().slice(0, 10);
+    const start = new Date(`${date}T00:00:00.000Z`);
+    if (dates.length > 1 || codes.length > 1 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start.getTime()) || start.toISOString().slice(0, 10) !== date || date === '9999-12-31')
+      return { status: 400, headers, body: 'Invalid date.' };
+    const end = new Date(start.getTime() + 86400000);
+    try {
+      const rows = await queryEvents(start.toISOString(), end.toISOString());
+      return { status: 200, headers, body: page(date, codes.length ? codes[0] : null, rows) };
+    } catch {
+      return { status: 500, headers, body: 'Unable to load analytics.' };
+    }
+  };
+}
+
+app.http('analyticsDashboard', { methods: ['GET'], authLevel: 'function', route: 'dashboard', handler: createDashboardHandler() });
