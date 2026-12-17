@@ -6,10 +6,32 @@ const { Pool } = pg;
 const limit = 5000;
 let readPool;
 
+class DashboardConfigurationError extends Error {}
+
+// Only fixed descriptions are emitted: driver messages, connection details and
+// arbitrary error properties can contain credentials or other sensitive data.
+function describeDashboardError(error) {
+  for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth++) {
+    if (current instanceof DashboardConfigurationError || current.code === 'ERR_INVALID_URL')
+      return 'Database configuration error.';
+    if (current.code === 'ETIMEDOUT' || current.message === 'timeout exceeded when trying to connect' || current.message === 'Connection terminated due to connection timeout')
+      return 'Database connection timed out.';
+    if (['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE'].includes(current.code) || (typeof current.code === 'string' && /^08[0-9A-Z]{3}$/.test(current.code)))
+      return 'Database network or connection error.';
+    if (typeof current.code === 'string' && /^28[0-9A-Z]{3}$/.test(current.code))
+      return 'Database authentication error.';
+    if (current.code === '42501')
+      return 'Database permission denied.';
+    if (typeof current.code === 'string' && /^42[0-9A-Z]{3}$/.test(current.code))
+      return 'Database SQL query error.';
+  }
+  return 'Database error (cause unavailable).';
+}
+
 function getReadPool() {
   if (!readPool) {
     if (!process.env.ANALYTICS_READ_DATABASE_URL)
-      throw new Error('Read database is not configured');
+      throw new DashboardConfigurationError();
     readPool = new Pool({ connectionString: process.env.ANALYTICS_READ_DATABASE_URL, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 });
   }
   return readPool;
@@ -73,7 +95,7 @@ function page(date, code, rows) {
 }
 
 export function createDashboardHandler({ queryEvents = readEvents, getCurrentDate = () => new Date() } = {}) {
-  return async function dashboard(request) {
+  return async function dashboard(request, context) {
     const url = new URL(request.url);
     const dates = url.searchParams.getAll('date');
     const codes = url.searchParams.getAll('code');
@@ -85,8 +107,13 @@ export function createDashboardHandler({ queryEvents = readEvents, getCurrentDat
     try {
       const rows = await queryEvents(start.toISOString(), end.toISOString());
       return { status: 200, headers, body: page(date, codes.length ? codes[0] : null, rows) };
-    } catch {
-      return { status: 500, headers, body: 'Unable to load analytics.' };
+    } catch (error) {
+      const diagnostic = describeDashboardError(error);
+      context?.error(`analyticsDashboard: ${diagnostic}`);
+      const body = process.env.AZURE_FUNCTIONS_ENVIRONMENT === 'Development'
+        ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Neon Void Analytics</title></head><body><h1>Neon Void Analytics</h1><p>Unable to load analytics.</p><p>${escapeHtml(diagnostic)}</p></body></html>`
+        : 'Unable to load analytics.';
+      return { status: 500, headers, body };
     }
   };
 }
