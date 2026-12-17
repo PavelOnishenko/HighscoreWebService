@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import { createDashboardHandler, dashboardQuery, readEvents } from '../src/functions/dashboard.js';
 
 const now = () => new Date('2026-08-04T23:59:00Z');
@@ -30,7 +32,7 @@ test('escapes row data, JSON and function key while preserving the key in the fo
   assert.match(response.body, /name="code" value="&quot;&gt;&lt;script&gt;"/);
   assert.match(response.body, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(response.body, /&lt;img src=x onerror=alert\(1\)&gt;/);
-  assert.doesNotMatch(response.body, /<script>|<img/);
+  assert.doesNotMatch(response.body, /<script>alert|<img/);
   assert.match(response.body, /Events found: 1/);
 });
 
@@ -48,4 +50,28 @@ test('database failures do not expose errors or connection strings', async () =>
   const response = await handler(request('?date=2026-08-04'));
   assert.equal(response.status, 500);
   assert.equal(response.body, 'Unable to load analytics.');
+});
+
+
+test('CSV download uses exactly the rendered table cells in order', async () => {
+  const response = await createDashboardHandler({ queryEvents: async () => [] })(request('?date=2026-08-04'));
+  const script = response.body.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const hash = createHash('sha256').update(script).digest('base64');
+  assert.ok(response.headers['Content-Security-Policy'].includes(`'sha256-${hash}'`));
+  let clickHandler, blob, download, revoked;
+  const rows = [
+    ['id', 'event_name', 'properties'],
+    ['2', 'comma, quote " and\nnewline', '{\n  "x": "<value>"\n}'],
+    ['1', '', '{}']
+  ];
+  const table = { dataset: { date: '2026-08-04' }, querySelectorAll: () => rows.map(cells => ({ querySelectorAll: () => cells.map(textContent => ({ textContent })) })) };
+  const link = { click() { download = { href: this.href, name: this.download }; } };
+  const document = { getElementById: id => id === 'export-csv' ? { addEventListener: (_, handler) => { clickHandler = handler; } } : table, createElement: () => link };
+  const URL = { createObjectURL: value => { blob = value; return 'blob:test'; }, revokeObjectURL: value => { revoked = value; } };
+  vm.runInNewContext(script, { document, URL, Blob, setTimeout: callback => callback() });
+  clickHandler();
+  assert.deepEqual(download, { href: 'blob:test', name: 'analytics-2026-08-04.csv' });
+  assert.equal(revoked, 'blob:test');
+  assert.deepEqual(Array.from(new Uint8Array(await blob.arrayBuffer()).slice(0, 3)), [0xef, 0xbb, 0xbf]);
+  assert.equal(await blob.text(), '"id","event_name","properties"\r\n"2","comma, quote "" and\nnewline","{\n  ""x"": ""<value>""\n}"\r\n"1","","{}"');
 });

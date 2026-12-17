@@ -59,7 +59,7 @@ func azure functionapp publish <FUNCTION_APP_NAME>
 
 ## Internal analytics dashboard
 
-`GET /api/dashboard` displays events by their `occurred_at` UTC date, newest first. It shows at most 5,000 rows and reports when more match. It uses a separate read-only database connection; the existing writer is unchanged.
+`GET /api/dashboard` displays events by their `occurred_at` UTC date, newest first. It shows at most 5,000 rows and reports when more match. **Download CSV** saves the currently displayed table, including its headers, in the same order. It uses a separate read-only database connection; the existing writer is unchanged.
 
 Create a dedicated login and grant only the access needed (replace the database name and use a securely generated password):
 

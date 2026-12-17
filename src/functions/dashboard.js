@@ -1,5 +1,6 @@
 import { app } from '@azure/functions';
 import pg from 'pg';
+import { createHash } from 'node:crypto';
 
 const { Pool } = pg;
 const limit = 5000;
@@ -29,12 +30,29 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
+const exportScript = `
+document.getElementById('export-csv').addEventListener('click', () => {
+  const table = document.getElementById('events-table');
+  const csv = Array.from(table.querySelectorAll('tr'), row =>
+    Array.from(row.querySelectorAll('th, td'), cell =>
+      '"' + cell.textContent.replace(/"/g, '""') + '"'
+    ).join(',')
+  ).join('\\r\\n');
+  const url = URL.createObjectURL(new Blob(['\\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'analytics-' + table.dataset.date + '.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+});`;
+const scriptHash = createHash('sha256').update(exportScript).digest('base64');
+
 const headers = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store, max-age=0',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+  'Content-Security-Policy': `default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
 };
 
 function page(date, code, rows) {
@@ -50,7 +68,8 @@ function page(date, code, rows) {
 <style>body{font-family:sans-serif;margin:1.5rem} .table{overflow-x:auto} table{border-collapse:collapse} th,td{border:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:top} pre{margin:0;white-space:pre-wrap;min-width:12rem}</style></head>
 <body><h1>Neon Void Analytics</h1><form method="get"><label>Date (UTC) <input type="date" name="date" value="${escapeHtml(date)}" required></label>${code === null ? '' : `<input type="hidden" name="code" value="${escapeHtml(code)}">`} <button type="submit">Load / Refresh</button></form>
 <p>Events found: ${truncated ? 'more than 5000' : rows.length}</p>${truncated ? '<p>Limit exceeded: showing the newest 5000 events.</p>' : ''}
-<div class="table"><table><thead><tr>${columns.map(column => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table></div></body></html>`;
+<button type="button" id="export-csv">Download CSV</button>
+<div class="table"><table id="events-table" data-date="${escapeHtml(date)}"><thead><tr>${columns.map(column => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table></div><script>${exportScript}</script></body></html>`;
 }
 
 export function createDashboardHandler({ queryEvents = readEvents, getCurrentDate = () => new Date() } = {}) {
