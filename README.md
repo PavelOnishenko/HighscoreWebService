@@ -59,7 +59,7 @@ func azure functionapp publish <FUNCTION_APP_NAME>
 
 ## Internal analytics dashboard
 
-`GET /api/dashboard` displays events by their `occurred_at` UTC date, newest first. It shows at most 5,000 rows and reports when more match. It uses a separate read-only database connection; the existing writer is unchanged.
+`GET /api/dashboard` displays events by their `occurred_at` UTC date, newest first. It shows at most 5,000 rows and reports when more match. **Download CSV** saves the currently displayed table, including its headers, in the same order. It uses a separate read-only database connection; the existing writer is unchanged.
 
 Create a dedicated login and grant only the access needed (replace the database name and use a securely generated password):
 
@@ -74,4 +74,4 @@ Ensure this role does not inherit broader privileges, including through `PUBLIC`
 
 In the Azure portal, open the Function App → Functions → `analyticsDashboard` → Function Keys and create a dedicated function key. Open `https://<app>.azurewebsites.net/api/dashboard?code=<function-key>` over HTTPS. The date form retains the `code` parameter. Treat this URL as a secret: browser history and server or proxy access logs can contain it. The function also accepts the standard `x-functions-key` header, though a browser navigation must provide it on every request.
 
-For a local check, apply the schema, configure the reader URL, start with `npm start`, and open `http://localhost:7071/api/dashboard`. Submit an event using the existing local analytics instructions, then refresh the dashboard and select its UTC date. Azure Functions Core Tools normally disables function-key authorization locally; verify key enforcement in Azure. Run `npm test` for automated checks.
+For a local check, apply the schema, configure the reader URL, start with `npm start`, and open `http://localhost:7071/api/dashboard`. Submit an event using the existing local analytics instructions, then refresh the dashboard and select its UTC date. Azure Functions Core Tools normally disables function-key authorization locally; verify key enforcement in Azure. On errors, the function logs a safe diagnostic category through Azure Functions. When `AZURE_FUNCTIONS_ENVIRONMENT` is `Development` (as set by the local Functions host), the dashboard also displays that category; other environments show only a general error. Original database error messages and connection details are not logged. Run `npm test` for automated checks.
