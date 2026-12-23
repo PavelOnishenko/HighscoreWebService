@@ -1,10 +1,11 @@
+import { columns, projection } from '../dashboard/fields.js';
+import { escapeHtml, dashboardScript, dashboardParams, page } from '../dashboard/view.js';
 import { app } from '@azure/functions';
 import pg from 'pg';
 import { createHash } from 'node:crypto';
 
 const { Pool } = pg;
 const limit = 5000;
-const columns = ['id', 'event_name', 'occurred_at', 'received_at', 'session_id', 'run_id', 'game_version', 'platform', 'device_class', 'language', 'properties'];
 let dashboardPool;
 
 class DashboardConfigurationError extends Error {}
@@ -41,11 +42,7 @@ function getDashboardPool() {
 
 // Keep PostgreSQL's timestamp and JSON precision when displaying values for deletion.
 export const dashboardQuery = `
-  SELECT id, event_name,
-    to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at,
-    to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS received_at,
-    session_id, run_id, game_version, platform, device_class, language,
-    jsonb_pretty(properties) AS properties
+  SELECT ${columns.map(projection).join(', ')}
   FROM public.analytics_events AS events
   WHERE occurred_at >= $1::timestamptz AND occurred_at < $2::timestamptz
   ORDER BY events.occurred_at DESC, id DESC
@@ -63,33 +60,6 @@ export async function deleteEvents(column, value, database) {
   return (await database.query(`DELETE FROM public.analytics_events WHERE "${column}" = $1`, [value])).rowCount;
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-}
-
-const dashboardScript = `
-document.getElementById('export-csv').addEventListener('click', () => {
-  const table = document.getElementById('events-table');
-  const csv = Array.from(table.querySelectorAll('tr'), row =>
-    Array.from(row.querySelectorAll('th, td'), cell =>
-      '"' + cell.textContent.replace(/"/g, '""') + '"'
-    ).join(',')
-  ).join('\\r\\n');
-  const url = URL.createObjectURL(new Blob(['\\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'analytics-' + table.dataset.date + '.csv';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-});
-
-const deleteForm = document.getElementById('delete-events');
-deleteForm?.addEventListener('submit', event => {
-  const column = deleteForm.elements.column.value;
-  const value = JSON.stringify(deleteForm.elements.value.value);
-  if (!window.confirm('Delete all events where ' + column + ' = ' + value + ' across all dates?'))
-    event.preventDefault();
-});`;
 const scriptHash = createHash('sha256').update(dashboardScript).digest('base64');
 
 const headers = {
@@ -100,35 +70,14 @@ const headers = {
   'Content-Security-Policy': `default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
 };
 
-function dashboardParams(date, code) {
-  const params = new URLSearchParams({ date });
-  if (code !== null)
-    params.set('code', code);
-  return params;
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000') || value === '9999-12-31')
+    return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function page(date, code, rows, deletedCount) {
-  const truncated = rows.length > limit;
-  const cells = rows.slice(0, limit).map(row => `<tr>${columns.map(column => {
-    const value = row[column];
-    const text = value == null ? '' : value instanceof Date ? value.toISOString() : column === 'properties' && typeof value !== 'string' ? JSON.stringify(value, null, 2) : String(value);
-    return `<td>${column === 'properties' ? `<pre>${escapeHtml(text)}</pre>` : escapeHtml(text)}</td>`;
-  }).join('')}</tr>`).join('\n');
-  const deleteForm = `<form id="delete-events" method="post" action="?${escapeHtml(dashboardParams(date, code))}">
-<label>Field <select name="column" required><option value="">Select a field</option>${columns.map(column => `<option value="${column}">${column}</option>`).join('')}</select></label>
-<label>Value <input type="text" name="value"></label> <button type="submit">Delete</button>
-<span>Matches across all dates.</span></form>`;
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Neon Void Analytics</title>
-<style>body{font-family:sans-serif;margin:1.5rem} #delete-events{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:1rem} .table{overflow-x:auto} table{border-collapse:collapse} th,td{border:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:top} pre{margin:0;white-space:pre-wrap;min-width:12rem}</style></head>
-<body><h1>Neon Void Analytics</h1><form method="get"><label>Date (UTC) <input type="date" name="date" value="${escapeHtml(date)}" required></label>${code === null ? '' : `<input type="hidden" name="code" value="${escapeHtml(code)}">`} <button type="submit">Load / Refresh</button></form>
-${deleteForm}${deletedCount === null ? '' : `<p role="status">Events deleted: ${escapeHtml(deletedCount)}</p>`}
-<p>Events found: ${truncated ? 'more than 5000' : rows.length}</p>${truncated ? '<p>Limit exceeded: showing the newest 5000 events.</p>' : ''}
-<button type="button" id="export-csv">Download CSV</button>
-<div class="table"><table id="events-table" data-date="${escapeHtml(date)}"><thead><tr>${columns.map(column => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table></div><script>${dashboardScript}</script></body></html>`;
-}
-
-async function handleDeletion(request, url, date, code, deleteMatchingEvents, context) {
+async function handleDeletion(request, url, date, to, code, deleteMatchingEvents, context) {
   // Referrer-Policy can make the Origin of a browser form POST "null".
   const site = request.headers.get('sec-fetch-site');
   if (site ? site !== 'same-origin' : request.headers.get('origin') !== url.origin)
@@ -146,7 +95,7 @@ async function handleDeletion(request, url, date, code, deleteMatchingEvents, co
 
   try {
     const count = await deleteMatchingEvents(fields[0], values[0]);
-    const params = dashboardParams(date, code);
+    const params = dashboardParams(date, to, code);
     params.set('deleted', count);
     return { status: 303, headers: { ...headers, Location: `${url.pathname}?${params}` } };
   } catch (error) {
@@ -165,18 +114,20 @@ export function createDashboardHandler({ queryEvents = readEvents, deleteMatchin
     const dates = url.searchParams.getAll('date');
     const codes = url.searchParams.getAll('code');
     const date = dates.length ? dates[0] : getCurrentDate().toISOString().slice(0, 10);
-    const start = new Date(`${date}T00:00:00.000Z`);
-    if (dates.length > 1 || codes.length > 1 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start.getTime()) || start.toISOString().slice(0, 10) !== date || date === '9999-12-31')
-      return { status: 400, headers, body: 'Invalid date.' };
+    const ends = url.searchParams.getAll('to');
+    const to = ends[0] ?? date;
+    if (dates.length > 1 || ends.length > 1 || codes.length > 1 || !validDate(date) || !validDate(to) || date > to)
+      return { status: 400, headers, body: 'Invalid UTC date range.' };
     const code = codes[0] ?? null;
     if (request.method === 'POST')
-      return handleDeletion(request, url, date, code, deleteMatchingEvents, context);
+      return handleDeletion(request, url, date, to, code, deleteMatchingEvents, context);
 
-    const end = new Date(start.getTime() + 86400000);
+    const start = new Date(date);
+    const end = new Date(Date.parse(to) + 86400000);
     const count = url.searchParams.get('deleted');
     try {
       const rows = await queryEvents(start.toISOString(), end.toISOString());
-      return { status: 200, headers, body: page(date, code, rows, /^\d+$/.test(count) ? count : null) };
+      return { status: 200, headers, body: page(date, to, code, rows, /^\d+$/.test(count) ? count : null, limit) };
     } catch (error) {
       const diagnostic = describeDashboardError(error);
       context?.error(`analyticsDashboard: ${diagnostic}`);
