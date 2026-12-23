@@ -5,8 +5,7 @@ import { createHash } from 'node:crypto';
 const { Pool } = pg;
 const limit = 5000;
 const columns = ['id', 'event_name', 'occurred_at', 'received_at', 'session_id', 'run_id', 'game_version', 'platform', 'device_class', 'language', 'properties'];
-let readPool;
-let deletePool;
+let dashboardPool;
 
 class DashboardConfigurationError extends Error {}
 
@@ -30,10 +29,14 @@ function describeDashboardError(error) {
   return 'Database error (cause unavailable).';
 }
 
-function createPool(connectionString) {
-  if (!connectionString)
-    throw new DashboardConfigurationError();
-  return new Pool({ connectionString, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 });
+function getDashboardPool() {
+  if (!dashboardPool) {
+    const connectionString = process.env.ANALYTICS_READ_DATABASE_URL;
+    if (!connectionString)
+      throw new DashboardConfigurationError();
+    dashboardPool = new Pool({ connectionString, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 5_000 });
+  }
+  return dashboardPool;
 }
 
 // Keep PostgreSQL's timestamp and JSON precision when displaying values for deletion.
@@ -49,14 +52,14 @@ export const dashboardQuery = `
   LIMIT 5001
 `;
 
-export async function readEvents(start, end, database = readPool ??= createPool(process.env.ANALYTICS_READ_DATABASE_URL)) {
+export async function readEvents(start, end, database = getDashboardPool()) {
   return (await database.query(dashboardQuery, [start, end])).rows;
 }
 
 export async function deleteEvents(column, value, database) {
   if (!columns.includes(column) || typeof value !== 'string')
     throw new TypeError('Invalid deletion condition.');
-  database ??= deletePool ??= createPool(process.env.ANALYTICS_DELETE_DATABASE_URL);
+  database ??= getDashboardPool();
   return (await database.query(`DELETE FROM public.analytics_events WHERE "${column}" = $1`, [value])).rowCount;
 }
 
@@ -104,17 +107,17 @@ function dashboardParams(date, code) {
   return params;
 }
 
-function page(date, code, rows, canDelete, deletedCount) {
+function page(date, code, rows, deletedCount) {
   const truncated = rows.length > limit;
   const cells = rows.slice(0, limit).map(row => `<tr>${columns.map(column => {
     const value = row[column];
     const text = value == null ? '' : value instanceof Date ? value.toISOString() : column === 'properties' && typeof value !== 'string' ? JSON.stringify(value, null, 2) : String(value);
     return `<td>${column === 'properties' ? `<pre>${escapeHtml(text)}</pre>` : escapeHtml(text)}</td>`;
   }).join('')}</tr>`).join('\n');
-  const deleteForm = canDelete ? `<form id="delete-events" method="post" action="?${escapeHtml(dashboardParams(date, code))}">
+  const deleteForm = `<form id="delete-events" method="post" action="?${escapeHtml(dashboardParams(date, code))}">
 <label>Field <select name="column" required><option value="">Select a field</option>${columns.map(column => `<option value="${column}">${column}</option>`).join('')}</select></label>
 <label>Value <input type="text" name="value"></label> <button type="submit">Delete</button>
-<span>Matches across all dates.</span></form>` : '';
+<span>Matches across all dates.</span></form>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Neon Void Analytics</title>
 <style>body{font-family:sans-serif;margin:1.5rem} #delete-events{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:1rem} .table{overflow-x:auto} table{border-collapse:collapse} th,td{border:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:top} pre{margin:0;white-space:pre-wrap;min-width:12rem}</style></head>
@@ -130,9 +133,6 @@ async function handleDeletion(request, url, date, code, deleteMatchingEvents, co
   const site = request.headers.get('sec-fetch-site');
   if (site ? site !== 'same-origin' : request.headers.get('origin') !== url.origin)
     return { status: 403, headers, body: 'Delete requests must originate from the dashboard.' };
-  if (!deleteMatchingEvents)
-    return { status: 503, headers, body: 'Event deletion is not configured.' };
-
   let form;
   try {
     form = await request.formData();
@@ -153,11 +153,13 @@ async function handleDeletion(request, url, date, code, deleteMatchingEvents, co
     if (typeof error?.code === 'string' && /^22[0-9A-Z]{3}$/.test(error.code))
       return { status: 400, headers, body: 'Invalid value for the selected field.' };
     context?.error(`analyticsDashboard delete: ${describeDashboardError(error)}`);
+    if (error?.code === '42501')
+      return { status: 403, headers, body: 'The dashboard database role needs DELETE permission.' };
     return { status: 500, headers, body: 'Unable to delete events.' };
   }
 }
 
-export function createDashboardHandler({ queryEvents = readEvents, deleteMatchingEvents = process.env.ANALYTICS_DELETE_DATABASE_URL ? deleteEvents : null, getCurrentDate = () => new Date() } = {}) {
+export function createDashboardHandler({ queryEvents = readEvents, deleteMatchingEvents = deleteEvents, getCurrentDate = () => new Date() } = {}) {
   return async function dashboard(request, context) {
     const url = new URL(request.url);
     const dates = url.searchParams.getAll('date');
@@ -174,7 +176,7 @@ export function createDashboardHandler({ queryEvents = readEvents, deleteMatchin
     const count = url.searchParams.get('deleted');
     try {
       const rows = await queryEvents(start.toISOString(), end.toISOString());
-      return { status: 200, headers, body: page(date, code, rows, Boolean(deleteMatchingEvents), /^\d+$/.test(count) ? count : null) };
+      return { status: 200, headers, body: page(date, code, rows, /^\d+$/.test(count) ? count : null) };
     } catch (error) {
       const diagnostic = describeDashboardError(error);
       context?.error(`analyticsDashboard: ${diagnostic}`);

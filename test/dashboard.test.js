@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
+import pg from 'pg';
 import { createDashboardHandler, dashboardQuery, deleteEvents, readEvents } from '../src/functions/dashboard.js';
 
 const now = () => new Date('2026-08-04T23:59:00Z');
@@ -110,11 +111,7 @@ test('rejects cross-origin, unknown-field, missing-value and duplicate-field del
     assert.equal((await handler(deleteRequest(fields))).status, 400);
 });
 
-test('handles invalid typed values and dashboards with deletion disabled', async () => {
-  const disabled = createDashboardHandler({ queryEvents: async () => [], deleteMatchingEvents: null });
-  assert.doesNotMatch((await disabled(request('?date=2026-08-04'))).body, /<form id="delete-events"/);
-  assert.equal((await disabled(deleteRequest({ column: 'id', value: '1' }))).status, 503);
-
+test('handles invalid typed values', async () => {
   const handler = createDashboardHandler({ deleteMatchingEvents: async () => { throw Object.assign(new Error('driver details'), { code: '22P02' }); } });
   const invalid = await handler(deleteRequest({ column: 'id', value: 'abc' }));
   assert.equal(invalid.status, 400);
@@ -171,6 +168,45 @@ test('reports missing reader configuration without exposing details', async () =
     const response = await createDashboardHandler()(request('?date=2026-08-04'), { error: message => logs.push(message) });
     assert.equal(response.status, 500);
     assert.deepEqual(logs, ['analyticsDashboard: Database configuration error.']);
+  } finally {
+    if (previous === undefined) delete process.env.ANALYTICS_READ_DATABASE_URL;
+    else process.env.ANALYTICS_READ_DATABASE_URL = previous;
+  }
+});
+
+test('shares the configured reader pool for dashboard reads and deletes', async t => {
+  const previous = process.env.ANALYTICS_READ_DATABASE_URL;
+  const connectionString = 'postgresql://analytics_reader@localhost/analytics_test';
+  process.env.ANALYTICS_READ_DATABASE_URL = connectionString;
+  let canDelete = false;
+  const query = t.mock.method(pg.Pool.prototype, 'query', async function (sql) {
+    if (sql === dashboardQuery)
+      return { rows: [] };
+    assert.match(sql, /^DELETE /);
+    if (!canDelete)
+      throw Object.assign(new Error('private driver details'), { code: '42501' });
+    return { rowCount: 1 };
+  });
+
+  try {
+    const handler = createDashboardHandler();
+    const date = request('?date=2026-08-04');
+    const form = { column: 'id', value: '1' };
+    const logs = [];
+    const readerPage = await handler(date);
+    assert.equal(readerPage.status, 200);
+    assert.match(readerPage.body, /<form id="delete-events"/);
+    const denied = await handler(deleteRequest(form), { error: message => logs.push(message) });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body, 'The dashboard database role needs DELETE permission.');
+    assert.deepEqual(logs, ['analyticsDashboard delete: Database permission denied.']);
+
+    canDelete = true;
+    assert.equal((await handler(deleteRequest(form))).status, 303);
+    const [read, deniedDelete, allowedDelete] = query.mock.calls;
+    assert.equal(read.this.options.connectionString, connectionString);
+    assert.equal(deniedDelete.this, read.this);
+    assert.equal(allowedDelete.this, read.this);
   } finally {
     if (previous === undefined) delete process.env.ANALYTICS_READ_DATABASE_URL;
     else process.env.ANALYTICS_READ_DATABASE_URL = previous;
