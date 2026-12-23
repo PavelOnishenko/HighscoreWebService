@@ -16,6 +16,8 @@ Click a heading to sort ascending, then again for descending. Blank cells come l
 
 All columns also support blank and nonblank checks. Null and empty strings appear blank. JSON keys are part of the document, not individual columns.
 
+Use the controls above or below the table to move one or five pages in either direction, or jump to the first or last page. Pages show 25 rows by default, with 10, 50 and 100 also available. Changing the page size, filters or sort returns to the first page. CSV includes matches from every page.
+
 Rows start on one line. Hover or focus a JSON cell for the full scrollable preview. Press Escape to dismiss it. Click the cell or use Enter or Space to toggle it. **Expand all** and **Collapse all** affect every loaded row. CSV always includes complete values in the filtered order.
 
 PostgreSQL selects the newest 5,000 events in the period. When the page warns of additional results, narrow the period before drawing conclusions from filters or CSV. Reloading resets local table state. **Delete events** continues to use a single equality across all dates. Filters and the date range do not constrain deletion.

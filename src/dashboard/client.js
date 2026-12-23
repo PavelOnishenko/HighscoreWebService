@@ -13,6 +13,46 @@ export function initDashboard() {
   let sortIndex = -1;
   let ascending = true;
   let visible;
+  const pagers = [...document.querySelectorAll('.pagination')];
+  let pageSize = Number(pagers[0].querySelector('select').value);
+  let page = 1;
+
+  function targetPage(action, total) {
+    if (action === 'first') return 1;
+    if (action === 'last') return total;
+    return Math.min(total, Math.max(1, page + Number(action)));
+  }
+
+  function renderPage() {
+    const total = Math.max(1, Math.ceil(visible.length / pageSize));
+    const start = (page - 1) * pageSize;
+    const items = visible.slice(start, start + pageSize);
+    body.replaceChildren(...items.map(item => item.row));
+    table.parentElement.scrollTop = 0;
+    byId('count').textContent = items.length
+      ? `Showing ${start + 1}–${start + items.length} of ${visible.length}`
+      : 'Showing 0 results';
+    byId('preview').hidden = true;
+    for (const pager of pagers) {
+      pager.querySelector('select').value = String(pageSize);
+      pager.querySelector('.page-number').textContent = `Page ${page} of ${total}`;
+      for (const button of pager.querySelectorAll('button'))
+        button.disabled = targetPage(button.dataset.page, total) === page;
+    }
+  }
+
+  for (const pager of pagers) {
+    pager.querySelector('select').onchange = ({ target }) => {
+      pageSize = Number(target.value);
+      page = 1;
+      renderPage();
+    };
+    pager.onclick = ({ target }) => {
+      if (!target.matches('button[data-page]')) return;
+      page = targetPage(target.dataset.page, Math.max(1, Math.ceil(visible.length / pageSize)));
+      renderPage();
+    };
+  }
 
   const period = byId('period').elements;
   function constrainEnd() {
@@ -73,12 +113,10 @@ export function initDashboard() {
         return ascending ? order : -order;
       });
     }
-    if (body.rows.length !== visible.length || visible.some((item, i) => body.rows[i] !== item.row))
-      body.replaceChildren(...visible.map(item => item.row));
-    byId('count').textContent = 'Showing ' + visible.length + ' of ' + rows.length;
+    page = 1;
+    renderPage();
     byId('empty').hidden = visible.length > 0;
     byId('reset').disabled = !filters.size && sortIndex < 0;
-    byId('preview').hidden = true;
   }
 
   const dialog = document.querySelector('dialog');
