@@ -214,13 +214,12 @@ test('inclusive UTC range survives deletion and rejects invalid endpoints before
   assert.equal(deletes, 1);
 });
 
-async function dashboardDom() {
-  const events = [
+async function dashboardDom(events = [
     { id: '9007199254740993', event_name: 'Start', occurred_at: '2026-08-04T01:00:00.000002Z', properties: { x: '<value>' } },
     { id: '9007199254740992', event_name: 'end', occurred_at: '2026-08-04T01:00:00.000001Z', language: 'en', properties: {} },
     { id: '10', event_name: 'Start', occurred_at: '2026-08-03T01:00:00.000001Z', language: 'ru', properties: {} },
     { id: '2', event_name: 'comma, quote " and\nnewline', properties: {} }
-  ];
+  ]) {
   const response = await createDashboardHandler({ queryEvents: async () => events })(request('?date=2026-08-03&to=2026-08-04'));
   const { window } = new JSDOM(response.body, { runScripts: 'outside-only' });
   const { document } = window;
@@ -244,6 +243,49 @@ async function dashboardDom() {
   const ids = () => all('tbody tr').map(row => row.cells[0].textContent);
   return { window, get, all, sort, filter, ids };
 }
+
+test('both pagers navigate the filtered, sorted rows and synchronize page size', async () => {
+  const events = Array.from({ length: 163 }, (_, i) => ({ id: String(163 - i) }));
+  const { window, all, ids, sort, filter } = await dashboardDom(events);
+  const [top, bottom] = all('.pagination');
+  const go = (pager, action) => pager.querySelector(`[data-page="${action}"]`).click();
+  const expectPage = (page, total, first, length) => {
+    assert.deepEqual(all('.page-number').map(el => el.textContent), Array(2).fill(`Page ${page} of ${total}`));
+    assert.equal(ids()[0], first);
+    assert.equal(ids().length, length);
+  };
+  expectPage(1, 7, '163', 25);
+  go(bottom, '5');
+  expectPage(6, 7, '38', 25);
+  go(top, '5');
+  expectPage(7, 7, '13', 13);
+  assert.ok(bottom.querySelector('[data-page="last"]').disabled);
+  go(top, '-5');
+  go(bottom, '-1');
+  expectPage(1, 7, '163', 25);
+  go(top, '1');
+  expectPage(2, 7, '138', 25);
+  go(bottom, 'first');
+  go(top, 'last');
+  expectPage(7, 7, '13', 13);
+  const size = bottom.querySelector('select');
+  size.value = '10';
+  size.dispatchEvent(new window.Event('change'));
+  assert.equal(top.querySelector('select').value, '10');
+  expectPage(1, 17, '163', 10);
+  go(top, 'last');
+  sort('id');
+  expectPage(1, 17, '1', 10);
+  go(bottom, '1');
+  filter('id', 'ge', '151');
+  expectPage(1, 2, '151', 10);
+  go(bottom, 'last');
+  expectPage(2, 2, '161', 3);
+  filter('id', 'gt', '163');
+  expectPage(1, 1, undefined, 0);
+  assert.ok(all('.pagination button').every(button => button.disabled));
+  window.close();
+});
 
 test('sorts exact bigint IDs, text and microseconds, placing blanks last in either direction', async () => {
   const { sort, ids, get, all } = await dashboardDom();

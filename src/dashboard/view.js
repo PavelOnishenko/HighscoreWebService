@@ -24,6 +24,15 @@ function cell(name, value) {
   return `<td>${escapeHtml(value instanceof Date ? value.toISOString() : value)}</td>`;
 }
 
+function pagination(position) {
+  return `<nav class="pagination" aria-label="Pagination ${position} table">
+<label>Rows per page <select><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+<button data-page="first">First</button><button data-page="-5" aria-label="Back five pages">−5</button>
+<button data-page="-1">Previous</button><span class="page-number"></span><button data-page="1">Next</button>
+<button data-page="5" aria-label="Forward five pages">+5</button><button data-page="last">Last</button>
+</nav>`;
+}
+
 export function page(date, to, code, rows, deletedCount, limit) {
   const truncated = rows.length > limit;
   const cells = rows.slice(0, limit).map(row =>
@@ -56,9 +65,11 @@ ${truncated ? `<p class="warning">Limit exceeded. Filters, sorting and CSV cover
 <button id="toggle">Expand all</button>
 <button id="export-csv">Download CSV</button>
 </div>
+${pagination('above')}
 <div class="table"><table id="events-table" data-date="${date === to ? date : date + '_' + to}">
 <thead><tr>${headings}</tr></thead><tbody>${cells}</tbody></table></div>
 <p id="empty" hidden>No matching events.</p>
+${pagination('below')}
 <dialog aria-labelledby="filter-title"><form id="criteria">
 <h2 id="filter-title"></h2>
 <select aria-label="Condition" id="operator"></select>

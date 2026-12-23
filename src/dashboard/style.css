@@ -6,12 +6,13 @@ button, summary { cursor: pointer }
 button:hover:not(:disabled) { background: #e2f1fc }
 button:disabled { cursor: default; opacity: .55 }
 button.primary, button.primary:hover, button.active, button.active:hover { background: #095daa; color: white; border-color: #095daa }
-form, .toolbar, .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
+form, .toolbar, .pagination, .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
 label { display: flex; align-items: center; gap: 6px }
 details { margin: 12px 0; color: #903240 }
 summary { width: fit-content }
 #delete-events { margin-top: 8px }
 .toolbar { margin: 18px 0 10px }
+.pagination { margin: 10px 0 }
 #count { margin-right: auto }
 .warning { background: #fff1c8; padding: 10px }
 .table { overflow: auto; max-height: 68vh; background: white; border: 1px solid #cddae5; border-radius: 8px }
