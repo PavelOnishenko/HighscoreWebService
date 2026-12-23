@@ -59,7 +59,7 @@ func azure functionapp publish <FUNCTION_APP_NAME>
 
 ## Internal analytics dashboard
 
-`GET /api/dashboard` displays events by their `occurred_at` UTC date, newest first. It shows at most 5,000 rows and reports when more match. **Download CSV** saves the currently displayed table, including its headers, in the same order. The dashboard uses one database connection pool for reads and deletes.
+`GET /api/dashboard` displays events for an inclusive `occurred_at` UTC date range, newest first. See the [dashboard guide](docs/analytics_dashboard.md) for column filters, sorting, JSON previews and implementation details. It shows at most 5,000 rows and reports when more match. **Download CSV** saves the currently displayed table, including its headers, in the same order. The dashboard uses one database connection pool for reads and deletes.
 
 Create a dedicated login and grant only the access needed (replace the database name and use a securely generated password):
 

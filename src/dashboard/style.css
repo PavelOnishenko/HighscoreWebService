@@ -1,0 +1,38 @@
+* { box-sizing: border-box }
+body { margin: 0; padding: clamp(12px, 2vw, 30px); font: 14px/1.45 system-ui, sans-serif; color: #182c41; background: #f5f8fb }
+h1 { font-size: 24px; margin: 0 0 18px; letter-spacing: -.03em }
+button, input, select { font: inherit; color: inherit; border: 1px solid #bac8d6; border-radius: 6px; background: white; padding: 6px 10px }
+button, summary { cursor: pointer }
+button:hover:not(:disabled) { background: #e2f1fc }
+button:disabled { cursor: default; opacity: .55 }
+button.primary, button.primary:hover, button.active, button.active:hover { background: #095daa; color: white; border-color: #095daa }
+form, .toolbar, .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
+label { display: flex; align-items: center; gap: 6px }
+details { margin: 12px 0; color: #903240 }
+summary { width: fit-content }
+#delete-events { margin-top: 8px }
+.toolbar { margin: 18px 0 10px }
+#count { margin-right: auto }
+.warning { background: #fff1c8; padding: 10px }
+.table { overflow: auto; max-height: 68vh; background: white; border: 1px solid #cddae5; border-radius: 8px }
+table { border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums }
+th, td { white-space: nowrap; border-right: 1px solid #dde6ee; border-bottom: 1px solid #dde6ee; text-align: left; vertical-align: top }
+th { position: sticky; top: 0; background: #eaf1f8; padding: 4px }
+td { padding: 6px 10px; line-height: 22px }
+tbody tr:hover { background: #f0f8ff }
+th button, .json { background: transparent; border: none; padding: 5px 7px }
+.sort::after { content: ' ↕'; color: #64788d }
+[aria-sort=ascending] .sort::after { content: ' ↑'; color: #095daa }
+[aria-sort=descending] .sort::after { content: ' ↓'; color: #095daa }
+.filter::before { content: ''; display: inline-block; width: 12px; height: 12px; background: currentColor; clip-path: polygon(0 0,100% 0,63% 48%,63% 85%,37% 100%,37% 48%) }
+.json, #preview { font: 13px/22px monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere }
+.json { display: block; width: min(32rem, 75vw); padding: 0; color: #075d87 }
+.json[aria-expanded=false] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#preview { position: fixed; z-index: 2; max-width: min(42rem, 94vw); max-height: 40vh; overflow: auto; padding: 12px; border-radius: 6px; color: white; background: #152b40; box-shadow: 0 5px 20px #0003 }
+dialog { border: none; border-radius: 12px; width: min(92vw, 380px); padding: 20px; color: inherit }
+dialog::backdrop { background: #142e4866 }
+#criteria { display: grid; grid-template-columns: minmax(0,1fr) }
+h2 { margin: 0; font-size: 18px }
+#choices { max-height: 36vh; overflow: auto; overflow-wrap: anywhere }
+.actions { justify-content: flex-end }
+#clear { margin-right: auto }

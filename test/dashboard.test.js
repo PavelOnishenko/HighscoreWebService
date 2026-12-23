@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { createDashboardHandler, dashboardQuery, deleteEvents, readEvents } from '../src/functions/dashboard.js';
@@ -54,29 +54,6 @@ test('database failures do not expose errors or connection strings', async () =>
 });
 
 
-test('CSV download uses exactly the rendered table cells in order', async () => {
-  const response = await createDashboardHandler({ queryEvents: async () => [] })(request('?date=2026-08-04'));
-  const script = response.body.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const hash = createHash('sha256').update(script).digest('base64');
-  assert.ok(response.headers['Content-Security-Policy'].includes(`'sha256-${hash}'`));
-  let clickHandler, blob, download, revoked;
-  const rows = [
-    ['id', 'event_name', 'properties'],
-    ['2', 'comma, quote " and\nnewline', '{\n  "x": "<value>"\n}'],
-    ['1', '', '{}']
-  ];
-  const table = { dataset: { date: '2026-08-04' }, querySelectorAll: () => rows.map(cells => ({ querySelectorAll: () => cells.map(textContent => ({ textContent })) })) };
-  const link = { click() { download = { href: this.href, name: this.download }; } };
-  const document = { getElementById: id => id === 'export-csv' ? { addEventListener: (_, handler) => { clickHandler = handler; } } : id === 'events-table' ? table : null, createElement: () => link };
-  const URL = { createObjectURL: value => { blob = value; return 'blob:test'; }, revokeObjectURL: value => { revoked = value; } };
-  vm.runInNewContext(script, { document, URL, Blob, setTimeout: callback => callback() });
-  clickHandler();
-  assert.deepEqual(download, { href: 'blob:test', name: 'analytics-2026-08-04.csv' });
-  assert.equal(revoked, 'blob:test');
-  assert.deepEqual(Array.from(new Uint8Array(await blob.arrayBuffer()).slice(0, 3)), [0xef, 0xbb, 0xbf]);
-  assert.equal(await blob.text(), '"id","event_name","properties"\r\n"2","comma, quote "" and\nnewline","{\n  ""x"": ""<value>""\n}"\r\n"1","","{}"');
-});
-
 const deleteRequest = (fields, site = 'same-origin') => new Request(request('?date=2026-08-04&code=dashboard%2Bkey').url, {
   method: 'POST',
   headers: { 'Sec-Fetch-Site': site },
@@ -97,7 +74,7 @@ test('deletes with one allowlisted equality and refreshes the chosen date', asyn
   assert.match(page.body, /Events deleted: 2/);
   assert.match(page.body, /method="post" action="\?date=2026-08-04&amp;code=dashboard%2Bkey"/);
   const options = Array.from(page.body.matchAll(/<option value="([a-z_]+)">/g), match => match[1]);
-  const columns = Array.from(page.body.matchAll(/<th>([a-z_]+)<\/th>/g), match => match[1]);
+  const columns = Array.from(page.body.matchAll(/<button class="sort">([a-z_]+)<\/button>/g), match => match[1]);
   assert.deepEqual(options, columns);
   assert.equal(queries.length, 1);
 });
@@ -211,4 +188,147 @@ test('shares the configured reader pool for dashboard reads and deletes', async 
     if (previous === undefined) delete process.env.ANALYTICS_READ_DATABASE_URL;
     else process.env.ANALYTICS_READ_DATABASE_URL = previous;
   }
+});
+
+test('inclusive UTC range survives deletion and rejects invalid endpoints before database access', async () => {
+  const reads = [];
+  let deletes = 0;
+  const handler = createDashboardHandler({
+    queryEvents: async (...args) => { reads.push(args); return []; },
+    deleteMatchingEvents: async () => ++deletes
+  });
+  const url = request('?date=2024-02-28&to=2024-02-29&code=a%2Bb').url;
+  const post = url => new Request(url, {
+    method: 'POST', headers: { 'Sec-Fetch-Site': 'same-origin' },
+    body: new URLSearchParams({ column: 'id', value: '1' })
+  });
+  assert.equal((await handler({ url })).status, 200);
+  assert.equal((await handler(post(url))).headers.Location,
+    '/api/dashboard?date=2024-02-28&to=2024-02-29&code=a%2Bb&deleted=1');
+  for (const end of ['', '2024-02-27', '2024-02-30', '9999-12-31', '2024-03-01&to=2024-03-02']) {
+    const invalid = request('?date=2024-02-28&to=' + end);
+    assert.equal((await handler(invalid)).status, 400);
+    assert.equal((await handler(post(invalid.url))).status, 400);
+  }
+  assert.deepEqual(reads, [['2024-02-28T00:00:00.000Z', '2024-03-01T00:00:00.000Z']]);
+  assert.equal(deletes, 1);
+});
+
+async function dashboardDom() {
+  const events = [
+    { id: '9007199254740993', event_name: 'Start', occurred_at: '2026-08-04T01:00:00.000002Z', properties: { x: '<value>' } },
+    { id: '9007199254740992', event_name: 'end', occurred_at: '2026-08-04T01:00:00.000001Z', language: 'en', properties: {} },
+    { id: '10', event_name: 'Start', occurred_at: '2026-08-03T01:00:00.000001Z', language: 'ru', properties: {} },
+    { id: '2', event_name: 'comma, quote " and\nnewline', properties: {} }
+  ];
+  const response = await createDashboardHandler({ queryEvents: async () => events })(request('?date=2026-08-03&to=2026-08-04'));
+  const { window } = new JSDOM(response.body, { runScripts: 'outside-only' });
+  const { document } = window;
+  const script = document.querySelector('script').textContent;
+  const hash = createHash('sha256').update(script).digest('base64');
+  assert.ok(response.headers['Content-Security-Policy'].includes(`'sha256-${hash}'`));
+  const get = selector => document.querySelector(selector);
+  const all = selector => [...document.querySelectorAll(selector)];
+  get('dialog').showModal = get('dialog').close = () => {};
+  window.eval(script);
+  const header = name => all('th').find(th => th.textContent === name);
+  const sort = name => header(name).querySelector('.sort').click();
+  function filter(name, op, first = '', last = '') {
+    header(name).querySelector('.filter').click();
+    get('#operator').value = op;
+    get('#operator').onchange();
+    get('#first').value = first;
+    get('#last').value = last;
+    get('#criteria .primary').click();
+  }
+  const ids = () => all('tbody tr').map(row => row.cells[0].textContent);
+  return { window, get, all, sort, filter, ids };
+}
+
+test('sorts exact bigint IDs, text and microseconds, placing blanks last in either direction', async () => {
+  const { sort, ids, get, all } = await dashboardDom();
+  assert.equal(all('th .sort').length, all('th').length);
+  assert.equal(all('th .filter').length, all('th').length);
+  sort('id');
+  assert.deepEqual(ids(), ['2', '10', '9007199254740992', '9007199254740993']);
+  sort('id');
+  assert.equal(ids()[0], '9007199254740993');
+  sort('event_name');
+  assert.equal(ids()[0], '2');
+  sort('occurred_at');
+  assert.deepEqual(ids(), ['10', '9007199254740992', '9007199254740993', '2']);
+  sort('occurred_at');
+  assert.equal(ids().at(-1), '2');
+  get('#reset').click();
+  assert.equal(ids()[0], '9007199254740993');
+});
+
+test('combines typed conditions, blank values, JSON search and multi-select', async () => {
+  const { filter, ids, get } = await dashboardDom();
+  filter('id', 'between', '10', '9007199254740993');
+  assert.equal(ids().length, 3);
+  filter('event_name', 'prefix', 'sT');
+  assert.deepEqual(ids(), ['9007199254740993', '10']);
+  filter('occurred_at', 'eq', '2026-08-04');
+  assert.deepEqual(ids(), ['9007199254740993']);
+  filter('properties', 'contains', '<VALUE>');
+  assert.deepEqual(ids(), ['9007199254740993']);
+  filter('language', 'filled');
+  assert.deepEqual(ids(), []);
+  get('#clear').click();
+  assert.deepEqual(ids(), ['9007199254740993']);
+  get('#reset').click();
+  filter('language', 'empty');
+  assert.deepEqual(ids(), ['9007199254740993', '2']);
+  get('#reset').click();
+  get('[aria-label="Filter language"]').click();
+  get('#operator').value = 'in';
+  get('#operator').onchange();
+  get('[value="ru"]').click();
+  get('[value="en"]').click();
+  get('#criteria .primary').click();
+  assert.deepEqual(ids(), ['9007199254740992', '10']);
+});
+
+test('JSON preview is plain text and individual expansion persists through sorting', async () => {
+  const { window, get, all, sort } = await dashboardDom();
+  const cell = get('.json');
+  const preview = get('#preview');
+  cell.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+  assert.equal(preview.hidden, false);
+  assert.equal(preview.textContent, '{\n  "x": "<value>"\n}');
+  assert.equal(preview.children.length, 0);
+  cell.click();
+  assert.ok(preview.hidden);
+  const expanded = () => all('.json[aria-expanded=true]').length;
+  assert.equal(expanded(), 1);
+  sort('id');
+  assert.equal(get('.json[aria-expanded=true]'), cell);
+  cell.click();
+  assert.equal(expanded(), 0);
+  get('#toggle').click();
+  assert.equal(expanded(), 4);
+  get('#toggle').click();
+  assert.equal(expanded(), 0);
+});
+
+test('CSV exports visible sorted rows with clean headings, full JSON and escaped quotes', async () => {
+  const { window, get, filter, sort } = await dashboardDom();
+  let blob, download, revoked;
+  window.Blob = Blob;
+  window.URL.createObjectURL = value => { blob = value; return 'blob:test'; };
+  window.URL.revokeObjectURL = url => { revoked = url; };
+  window.HTMLAnchorElement.prototype.click = function () { download = this.download; };
+  window.setTimeout = callback => callback();
+  filter('language', 'empty');
+  sort('id');
+  get('#export-csv').click();
+  assert.equal(download, 'analytics-2026-08-03_2026-08-04.csv');
+  assert.equal(revoked, 'blob:test');
+  assert.deepEqual([...new Uint8Array(await blob.arrayBuffer()).slice(0, 3)], [0xef, 0xbb, 0xbf]);
+  const lines = (await blob.text()).split('\r\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^"id","event_name",.*"properties"$/);
+  assert.ok(lines[1].startsWith('"2","comma, quote "" and\nnewline"'));
+  assert.ok(lines[2].endsWith('"{\n  ""x"": ""<value>""\n}"'));
 });
